@@ -9,3 +9,4 @@ data/**
 evaluation/results/
 # Checkpoints written during fine-tuning (several GB each).
 ft-stt-pipeline/checkpoints/
+ft-stt-pipeline/runs/
