@@ -1,0 +1,2 @@
+description: Twice as long as the base run, 6 epochs instead of 3.
+num_train_epochs: 6

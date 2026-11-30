@@ -1,0 +1,4 @@
+# One file per model: the model, and the settings it needs to fit on the GPU. The name of the file is the
+# model's part of the name of a run (whisper-base__<experiment>) and what train.py --model takes.
+
+model: openai/whisper-base            # 74 M weights

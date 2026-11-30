@@ -1,0 +1,12 @@
+# One file per model: the model, and the settings it needs to fit on the GPU. The name of the file is the
+# model's part of the name of a run (whisper-small__<experiment>) and what train.py --model takes.
+
+model: openai/whisper-small           # 244 M weights
+
+# With all weights trained, a batch of 8 ran out of memory on a GPU with 7.6 GiB. The batch of 2 from
+# base.yaml has not been tried on that card. If it does not fit either, halve the batch and double the
+# accumulation: batch x accumulation stays 2, so the run remains comparable with the smaller models.
+# An experiment that sets gradient_accumulation_steps itself (03_grad_accum_4) replaces the value given
+# here: with a batch of 1 it then updates the weights once per 4 clips, not once per 8 as on the other models.
+# per_device_train_batch_size: 1
+# gradient_accumulation_steps: 2

@@ -1,0 +1,7 @@
+description: LoRA adapters of rank 32 on the query and value projections, 4 times as large as in 04_lora_r8.
+learning_rate: 1.0e-3
+lora:
+  r: 32
+  lora_alpha: 64
+  target_modules: [q_proj, v_proj]
+  lora_dropout: 0.1
