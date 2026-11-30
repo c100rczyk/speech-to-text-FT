@@ -1,7 +1,11 @@
-# Base configuration of a training run. train.py always reads this file first; an experiment file
-# (configs/experiments/*.yaml) repeats only the settings it changes.
+# Base configuration of a training run. train.py always reads this file first, then the file of the model
+# (configs/models/<model>.yaml), then an experiment file (configs/experiments/), which repeats only the
+# settings it changes.
 
-model: openai/whisper-tiny           # the model that is fine-tuned
+data: data-v1                         # a name for what is in data/training/ now. Give the data a new name
+                                      # whenever it changes: the results of runs on other data then stay
+                                      # apart. train.py stops if the files changed and the name did not.
+description: All weights of the model are trained with the settings of base.yaml.
 seed: 42
 
 # --- How long and how fast the model learns ---
