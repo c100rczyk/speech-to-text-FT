@@ -182,9 +182,22 @@ The picture below shows different approaches to initialization:
 2. LoftQ compares the result with the original and checks what was lost.
 3. The most important part of this difference is put into the adapter.
 
+### Layer Replication 
+One interesting way of improve performance of models is to replicate some of its
+layers, creating model with more layers. All duplicated layers have LoRA adapters
+on them, so during fine tuning, same layers have at the end of training.
+
+But this is **not something that can be useful during fine-tuning in our scenario**.
++ This is technique that increase the capacity of model, not an domain adaptation.
+If whisper-small is to small, then we can just get bigger version of this model.
++ Slower model in inference. More layers means slower model.
+
+
+
+
 ## Sources
 
 - [PEFT: LoRA conceptual guide](https://huggingface.co/docs/peft/main/conceptual_guides/lora)
 - [PEFT: int8 training for automatic speech recognition](https://huggingface.co/docs/peft/main/task_guides/int8-asr)
-
+- [](https://huggingface.co/docs/peft/package_reference/lora?initializations=NoRA)
 
