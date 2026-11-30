@@ -63,6 +63,52 @@ with batches.
 
 
 
+# Running the experiments
+
+A run is one model, trained with one set of settings on one version of the training data. Its settings
+come from three files, each laid over the one before:
+
+| File | What it holds |
+|---|---|
+| `configs/base.yaml` | the settings every run starts from, and `data`: a name for what is in `data/training/` now |
+| `configs/models/<model>.yaml` | the model, and what it needs to fit on the GPU (batch size, accumulation) |
+| `configs/experiments/core/*.yaml` | the experiments that are run on every model |
+| `configs/experiments/<model>/*.yaml` | the experiments of that model only |
+
+```bash
+python train.py --model whisper-tiny                                            # base.yaml as it is
+python train.py --model whisper-tiny --config configs/experiments/core/04_lora_r8.yaml
+bash multiple_experiments.sh                  # every experiment on every model; finished runs are left out
+bash multiple_experiments.sh whisper-small    # the same for one model
+python summarize_runs.py                      # results/index.html from the records
+```
+
+A run is named `<data>/<model>__<experiment>` (`base` without an experiment file) and leaves two things:
+
+- `results/records/<data>/<model>__<experiment>.json`: the record of the run. Its settings, the data, how
+  training went and what it cost. Small, kept in git, and current while the run trains.
+- `runs/<data>/<model>__<experiment>/`: the checkpoints, `final/` (the model), `settings.yaml` and, from
+  `multiple_experiments.sh`, `train.log`. Large, not in git. It can be deleted when the model is not needed;
+  the record stays.
+
+A finished run is not trained again; `python train.py ... --overwrite` does it and replaces the record. A run
+that failed or was stopped is trained again from the start the next time it is asked for, and the checkpoints
+of the earlier attempt are removed from its folder first.
+
+`results/index.html` shows all runs: a table with filters (model, method, data, status), the models side by
+side, quality against cost, and the curves of the runs ticked in the table. The address of the page keeps the
+view, so a link opens the same filters and the same run. `results/notes.yaml` is for what you concluded from
+a run; the page shows it with the run.
+
+A new model is a new file in `configs/models/` with `model: <Hugging Face id>`.
+
+When the files in `data/training/` change, give the data a new name in `base.yaml` (`data: data-v2`).
+`train.py` stops when the files changed and the name did not, so the results of two data sets never end up
+under one name.
+
+The page has validation numbers. The final models are compared on the test sets, with
+`evaluation/evaluate.py` and `evaluation/compare.py`.
+
 Materials:
 + https://huggingface.co/blog/fine-tune-whisper
 + 
