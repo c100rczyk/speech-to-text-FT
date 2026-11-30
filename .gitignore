@@ -10,3 +10,6 @@ evaluation/results/
 # Checkpoints written during fine-tuning (several GB each).
 ft-stt-pipeline/checkpoints/
 ft-stt-pipeline/runs/
+# The record of a training run at the moment it is rewritten (run_record.py). The records themselves
+# (ft-stt-pipeline/results/) are small and belong in git.
+ft-stt-pipeline/results/records/**/*.json.tmp
