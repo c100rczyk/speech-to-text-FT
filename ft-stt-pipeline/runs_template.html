@@ -5,31 +5,51 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Training runs</title>
 <!--
-TEMPLATE of the page that compares training runs. summarize_runs.py puts the numbers of the runs into the
-"data" script element below and writes the result to runs/summary.html. This file is not edited by hand and
+TEMPLATE of the page that shows the training runs. summarize_runs.py puts the numbers of the runs into the
+"data" script element below and writes the result to results/index.html. This file is not edited by hand and
 shows no runs when it is opened as it is. The page is self-contained: no network, no build step, it opens
 from disk in any browser and prints to PDF. Colors and tables follow evaluation/results_template.html.
 
 The data (summarize_runs.py describes where every number comes from):
-  generated, runs_dir   when and from which directory the page was made
-  baseline              name of the run the others are compared with; null when there is no such run
-  runs[]                name, model, status ("finished", "unfinished" or "failed"),
-                        settings_saved (false: the settings were read from configs/, not from the run),
-                        changed (the settings that differ from configs/base.yaml, each as "key: value"),
-                        epochs_done, epochs_planned, best_epoch (the evaluation with the lowest WER),
-                        evaluations[]: epoch, step, train_loss, eval_loss, wer, cer
-                        train[]: [epoch, training loss] at every logging point
+  generated   when the page was made
+  models[]    name (of the file in configs/models/) and weights, from the smallest model to the largest
+  runs[]      id (<data>/<model>__<experiment>), name, data, model, model_id, experiment, core,
+              method ("full" or "lora"), description, note (from results/notes.yaml),
+              status ("running", "finished", "failed" or "stopped"), error, started, updated, finished,
+              settings[]: [name, value as text, who set it: "experiment", "model" or null (from base.yaml)],
+              parameters {total, trained},
+              training_data, validation_data {clips, hours, conversations, voices, fingerprint},
+              environment {commit, uncommitted_changes, python, torch, ..., gpu {name, memory_gib}},
+              epochs_done, epochs_planned,
+              evaluations[]: epoch, step, train_loss, eval_loss, wer, cer (step 0: the model before training),
+              before, best: the evaluation at step 0, and the one with the lowest WER after it,
+              train[]: [epoch, training loss] and rates[]: [epoch, learning rate], at every logging point,
+              minutes (training without the evaluations), minutes_with_evaluations, gpu_gib
 Units: every rate is in percent (26.6 means 26.6%), every difference in percentage points. A value that is
 missing is null.
+
+The view is kept in the address, after "#", so that it can be bookmarked or sent to someone:
+  model, method, data, status   the filters
+  sel                           the runs ticked for the charts (without it the page chooses)
+  run                           the run that is open
+  sort                          the column the table is sorted by; "-" in front: from the highest value
 -->
 <style>
   :root {
     color-scheme: light;
     --plane: #f9f9f7; --surface: #fcfcfb; --border: rgba(11, 11, 11, .10);
     --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781; --grid: #e1e0d9; --axis: #c3c2b7;
-    /* One color per run, in this order. A ninth run is drawn in gray: a repeated color would name two runs. */
+    /* One color per run in the charts of the ticked runs, in this order. There is no ninth: the charts hold
+       8 runs, because a repeated color would name two runs. */
     --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100;
     --s5: #e87ba4; --s6: #008300; --s7: #6250d6; --s8: #e34948;
+    /* The size of the model in the cost charts: steps of one hue, from the smallest model to the largest.
+       --r<number of models>-<place of the model>. Every set was checked on this surface for steps that can
+       be told apart; there is no set for more than 5 models. */
+    --r2-1: #86b6ef; --r2-2: #0d366b;
+    --r3-1: #86b6ef; --r3-2: #2a78d6; --r3-3: #0d366b;
+    --r4-1: #86b6ef; --r4-2: #3987e5; --r4-3: #1c5cab; --r4-4: #0d366b;
+    --r5-1: #86b6ef; --r5-2: #5598e7; --r5-3: #2a78d6; --r5-4: #1c5cab; --r5-5: #0d366b;
   }
   @media screen and (prefers-color-scheme: dark) {
     :root {
@@ -38,59 +58,124 @@ missing is null.
       --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781; --grid: #2c2c2a; --axis: #383835;
       --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
       --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767;
+      /* On a dark surface the largest model is the lightest step: it stands out most, as on a light one. */
+      --r2-1: #184f95; --r2-2: #b7d3f6;
+      --r3-1: #184f95; --r3-2: #3987e5; --r3-3: #b7d3f6;
+      --r4-1: #184f95; --r4-2: #2a78d6; --r4-3: #6da7ec; --r4-4: #b7d3f6;
+      --r5-1: #184f95; --r5-2: #256abf; --r5-3: #3987e5; --r5-4: #6da7ec; --r5-5: #b7d3f6;
     }
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   body { margin: 0; background: var(--plane); color: var(--ink);
          font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 1080px; margin: 0 auto; padding: 40px 24px 80px; }
+  main { max-width: 1440px; margin: 0 auto; padding: 40px 24px 80px; }
   h1 { font-size: 28px; line-height: 1.2; font-weight: 650; margin: 0 0 8px; }
   h2 { font-size: 20px; line-height: 1.3; margin: 0 0 8px; padding-top: 20px; border-top: 1px solid var(--grid); }
-  section { margin-top: 44px; }
+  section { margin-top: 44px; scroll-margin-top: 100px; }
   p, ul { max-width: 78ch; }
   li { margin-bottom: 6px; }
+  a { color: inherit; }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; border-radius: 4px; }
   .note { color: var(--ink-2); font-size: 14px; margin: 0 0 12px; }
+  .warn { margin: 0 0 12px; padding: 8px 12px; border-left: 3px solid var(--ink-2); background: var(--surface);
+          font-size: 14px; }
   .meta { display: flex; flex-wrap: wrap; gap: 4px 20px; color: var(--ink-2); font-size: 14px; }
   code { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
   .scroll { overflow-x: auto; }
+  .title { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+  .link { padding: 0; border: 0; background: none; text-decoration: underline; cursor: pointer; }
+
+  /* The filters stay at the top of the window: every part of the page below shows the runs they leave. */
+  .filters { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center;
+             gap: 8px 24px; margin: 20px -24px 0; padding: 10px 24px; background: var(--plane);
+             border-bottom: 1px solid var(--grid); font-size: 13px; }
+  .group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .group > span { font-size: 12px; font-weight: 600; color: var(--ink-2); margin-right: 2px; }
+  .chip { padding: 3px 11px; border: 1px solid var(--axis); border-radius: 999px; background: transparent; cursor: pointer; }
+  .chip:hover { border-color: var(--ink-2); }
+  .chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--plane); }
+  .count { margin-left: auto; color: var(--ink-2); }
 
   table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
-  th, td { padding: 9px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--grid); }
+  th, td { padding: 9px 8px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--grid); }
+  th:first-child, td:first-child { padding-left: 12px; }
+  th:last-child, td:last-child { padding-right: 12px; }
   tbody tr:last-child td { border-bottom: 0; }
   th { font-size: 12px; font-weight: 600; color: var(--ink-2); vertical-align: bottom; }
-  .num { text-align: right; white-space: nowrap; }
-  .name, td code { white-space: nowrap; }
+  th button { padding: 0; border: 0; background: none; font-weight: inherit; text-align: inherit; cursor: pointer; }
+  th button:hover, th[aria-sort] button { color: var(--ink); }
+  .num { text-align: right; }
+  td.num, .name, td code { white-space: nowrap; }
   .tag { color: var(--muted); font-size: 12px; font-weight: 400; }
-  .name .tag { margin-left: 6px; }
-  .first td { border-top: 1px solid var(--axis); }     /* the first evaluation of a run, in the table of all of them */
+  .name .tag, .num .tag, .change .tag { margin-left: 6px; }
+  tr.first td { border-top: 1px solid var(--axis); }   /* where the next run begins, in the table of all evaluations */
+  td.pick { width: 1%; white-space: nowrap; }
+  td.pick input { margin: 0 8px 0 0; vertical-align: middle; }
+  a.run { text-decoration: none; border-bottom: 1px solid var(--axis); }
+  a.run:hover { border-bottom-color: var(--ink); }
+  /* In the table of runs a run is a group of rows: its numbers, under them the settings it changes, and
+     how far it got when it is not finished. */
+  tbody.run td { border-bottom: 0; }
+  tbody.run tr:last-child td { border-bottom: 1px solid var(--grid); }
+  tbody.run:last-child tr:last-child td { border-bottom: 0; }
+  tbody.run tr:not(:last-child) td { padding-bottom: 2px; }
+  tbody.first tr:first-child td { border-top: 1px solid var(--axis); }     /* where the next model begins */
+  tbody.open td { background: var(--plane); }
+  tbody.open td:first-child { box-shadow: inset 3px 0 0 var(--ink); }
+  tr.under td { padding-top: 0; color: var(--ink-2); font-size: 12.5px; overflow-wrap: anywhere; }
+  tr.under code { font-size: 12px; white-space: normal; }
+  .change { display: inline-block; margin-right: 16px; }
+  .settings { max-width: 640px; }
+
+  .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 20px; margin: 16px 0 20px;
+           font-size: 14px; }
+  .facts dt { color: var(--ink-2); }
+  .facts dd { margin: 0; overflow-wrap: anywhere; }
+  .parts > * { margin-top: 16px; }
 
   /* The key of a run: a short stroke in its color, with a dot where the line it stands for has dots. */
   .key { display: inline-block; position: relative; width: 16px; height: 2px; border-radius: 1px;
          margin-right: 7px; vertical-align: middle; background: var(--c); }
   .key.dotted::after { content: ""; position: absolute; left: 4px; top: -3px; width: 8px; height: 8px;
                        border-radius: 50%; background: var(--c); }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; background: var(--c); }
 
   .chart { padding: 16px 16px 8px; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 13px; color: var(--ink-2); margin-bottom: 8px; }
   .panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
   .panels > * { min-width: 0; }          /* a panel takes the width of its column, not of the chart inside it */
-  .panels .title { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
   svg { display: block; width: 100%; height: auto; }
-  svg:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; border-radius: 4px; }
+  .legend svg { display: inline-block; width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px; }
   svg text { font-size: 11px; fill: var(--muted); font-variant-numeric: tabular-nums; }
-  svg .end { font-size: 12px; fill: var(--ink-2); }
+  svg .end { font-size: 12px; fill: var(--ink-2); paint-order: stroke; stroke: var(--surface); stroke-width: 3px;
+             stroke-linejoin: round; }
   svg .gridline { stroke: var(--grid); stroke-width: 1; }
   svg .baseline, svg .cross { stroke: var(--axis); stroke-width: 1; }
   svg .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-  svg .dot { stroke: var(--surface); stroke-width: 2; }
+  svg .dot, svg .mark { stroke: var(--surface); stroke-width: 2; }
   svg .ring { fill: none; stroke-width: 1.5; }
+  svg .halo { fill: none; stroke: var(--ink); stroke-width: 2; visibility: hidden; }
+  svg .halo.on { visibility: visible; }
+  svg .shape { fill: var(--ink-2); }
 
-  #tip { position: fixed; z-index: 10; max-width: 320px; padding: 7px 10px; border-radius: 6px; font-size: 12.5px;
+  #tip { position: fixed; z-index: 10; max-width: 340px; padding: 7px 10px; border-radius: 6px; font-size: 12.5px;
          background: var(--ink); color: var(--plane); pointer-events: none; }
   #tip .tip-title { font-weight: 600; margin-bottom: 2px; }
-  @media print { main { padding: 0; } section { break-inside: avoid; } #tip { display: none; } }
+  @media (max-width: 700px) {
+    .filters { position: static; }
+    .count { margin-left: 0; }
+    .facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .facts dd { margin-bottom: 8px; }
+  }
+  @media print {
+    main { padding: 0; }
+    section { break-inside: avoid; }
+    .filters { position: static; }
+    #tip { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -102,28 +187,61 @@ missing is null.
     <h1>Training runs</h1>
     <div class="meta" id="meta"></div>
     <p class="note" id="empty" hidden>This is the template without numbers. Run <code>python summarize_runs.py</code>
-      and open <code>runs/summary.html</code>.</p>
+      and open <code>results/index.html</code>.</p>
   </header>
+
+  <nav class="filters" id="filters" aria-label="Which runs are shown"></nav>
 
   <section id="runs">
     <h2>Runs</h2>
-    <p class="note">One row per folder in the runs directory. Best WER ↓ is the lowest word error rate the run
-      reached on the validation split; the columns after it are from the same epoch. With
-      <code>load_best_model_at_end</code> and <code>metric_for_best_model: wer</code> the model of that epoch
-      is the one saved to <code>final/</code>. <span id="baseline-note"></span></p>
+    <p class="note">One row per run: one model, trained with one set of settings on one version of the training
+      data. The line under a run has the settings that its experiment file and its model file change. WER before
+      is the model as it was downloaded, on the validation split. Best WER ↓ is the lowest word error rate the
+      run reached on that split; Change, CER and In epoch are from the same evaluation. With
+      <code>load_best_model_at_end</code> and <code>metric_for_best_model: wer</code> the model of that epoch is
+      the one saved to <code>final/</code>. Click the name of a column to sort by it, and an experiment to see
+      everything about that run.</p>
+    <div id="warnings"></div>
+    <p class="note" id="selection"></p>
+    <div id="runs-table"></div>
+  </section>
+
+  <section id="detail" hidden>
+    <h2 id="detail-title"></h2>
+    <div class="parts" id="detail-body"></div>
+  </section>
+
+  <section id="grid" hidden>
+    <h2>Models side by side</h2>
+    <p class="note">The experiments that are run on every model (<code>configs/base.yaml</code> and
+      <code>configs/experiments/core/</code>), one column per model, from the smallest model to the largest.
+      A cell has the best WER ↓ of the run and how far that is from the model before fine-tuning. The lowest
+      WER of a model is in bold; a dot means the experiment was not run on that model.</p>
+    <div class="parts" id="grid-tables"></div>
+  </section>
+
+  <section id="cost" hidden>
+    <h2>Quality against cost</h2>
+    <p class="note">One mark per run in the table that has a result: its best WER ↓ against what the run took.
+      Lower is better and further left is cheaper. The WER axis is the same in the charts. The experiment
+      with the lowest WER is named; point at a mark for its numbers and click it for the run.</p>
+    <div class="legend" id="cost-legend"></div>
+    <div class="panels" id="cost-panels"></div>
   </section>
 
   <section id="wer">
     <h2>WER on the validation split</h2>
-    <p class="note">WER ↓ after every evaluation. A ring marks the lowest WER of a run. The axis does not
-      start at zero, so that the small differences between the runs can be read.</p>
+    <p class="note">WER ↓ after every evaluation, for the runs ticked in the table. A ring marks the lowest WER
+      of a run. The axis does not start at zero and the model before training is left out, so that the small
+      differences between the runs can be read. <span id="wer-before"></span></p>
     <div class="card chart"><div class="legend" id="wer-legend"></div><div id="wer-plot"></div></div>
   </section>
 
   <section id="loss">
     <h2>Training and validation loss</h2>
-    <p class="note">One panel per run, all on the same axes. A training loss that keeps falling while the
-      validation loss rises means the model is memorizing the training clips (overfitting).</p>
+    <p class="note">One panel per ticked run, all on the same axes. The first dot is the model before training.
+      A training loss that keeps falling while the validation loss rises means the model is memorizing the
+      training clips (overfitting).</p>
     <div class="legend">
       <span><i class="key" style="--c:var(--muted)"></i>training loss, at every logging point</span>
       <span><i class="key dotted" style="--c:var(--ink-2)"></i>validation loss, in the color of the run</span>
@@ -133,22 +251,29 @@ missing is null.
 
   <section id="evaluations">
     <h2>Every evaluation</h2>
-    <p class="note">The numbers behind the charts. Training loss is the mean since the evaluation before. The
-      lowest WER of each run is in bold.</p>
+    <p class="note">The numbers behind the charts of the ticked runs. Training loss is the mean since the
+      evaluation before. The lowest WER of each run is in bold.</p>
+    <div id="evaluations-table"></div>
   </section>
 
   <section id="reading">
     <h2>Before drawing conclusions</h2>
-    <ul id="reading-list">
+    <ul>
       <li>These are validation numbers. The best epoch of a run is chosen on the validation split and its WER
         is measured on that same split, so it is a little too good, and the split is synthetic. Compare the
-        final models on the test sets: in <code>evaluation/</code> run
-        <code>python evaluate.py --out results/&lt;run&gt; --model ../ft-stt-pipeline/runs/&lt;run&gt;/final</code>
-        for every run and once for the model before fine-tuning, then <code>python compare.py</code> on the results.</li>
-      <li>The page has no confidence intervals; <code>compare.py</code> gives them. A difference of a few
-        tenths of a percentage point between two runs can be chance.</li>
+        final models on the test sets: every run has the <code>evaluate.py</code> command on its part of this
+        page, and <code>evaluation/compare.py</code> puts the results side by side.</li>
+      <li>The page has no confidence intervals and every run was trained once, with one seed.
+        <code>compare.py</code> gives intervals. A difference of a few tenths of a percentage point between two
+        runs can be chance.</li>
+      <li>Training time is wall time without the evaluations, on the machine as it was then. Compare it between
+        runs on the same GPU; the part of the page about a run names the GPU.</li>
+      <li>GPU memory is the most PyTorch held at any moment of the run, the evaluations included. A run that
+        needs a little less than the card has can still fail on it when something else uses the GPU.</li>
       <li>Training loss is the loss of one batch. With <code>gradient_accumulation_steps</code> the trainer
         logs it summed over the batches of one update; it is divided back here.</li>
+      <li>A run that says “running” long after it last wrote has died without warning (a power cut,
+        <code>kill -9</code>). Train it again: <code>multiple_experiments.sh</code> does that on its own.</li>
     </ul>
   </section>
 </main>
@@ -158,8 +283,12 @@ missing is null.
 <script>
 "use strict";
 const text = document.getElementById("data").textContent.trim();
-const D = text.startsWith("{") ? JSON.parse(text) : {runs: []};     // not JSON: the template without numbers
-const SLOTS = 8;                                                    // run colors defined in :root
+const D = text.startsWith("{") ? JSON.parse(text) : {runs: [], models: []};     // not JSON: the template without numbers
+const SLOTS = 8;                         // colors for runs defined in :root; the charts hold that many runs
+const RAMP = 5;                          // the most models the colors for the size of a model are defined for
+const BASE = "base";                     // experiment name of a run with the settings of base.yaml as they are
+const METHODS = {full: "full fine-tuning", lora: "LoRA"};
+const STATUSES = ["finished", "running", "stopped", "failed"];
 
 // --- Helpers. Every string from the data goes in as a text node, never as HTML. --------------------
 const $ = id => document.getElementById(id);
@@ -173,68 +302,337 @@ const svg = (tag, attrs, ...kids) => fill(document.createElementNS("http://www.w
 const th = (kids, cls) => el("th", {class: cls, scope: "col"}, kids);
 const td = (kids, cls) => el("td", {class: cls}, kids);
 const code = text => el("code", null, text);
+const tag = text => el("span", {class: "tag"}, text);
 const table = (head, rows) => el("div", {class: "card scroll"}, el("table", null,
   el("thead", null, el("tr", null, head)), el("tbody", null, rows)));
 const has = x => x != null;
+const count = (n, thing) => `${n} ${thing}${n === 1 ? "" : "s"}`;
 const pct = x => has(x) ? x.toFixed(2) + "%" : "—";
 const loss = x => has(x) ? x.toFixed(3) : "—";
 const plain = x => has(x) ? String(+x.toFixed(2)) : "—";             // 3 -> "3", 2.5 -> "2.5"
+const tenths = x => has(x) ? x.toFixed(1) : "—";
 const signed = x => (x < 0 ? "−" : "+") + Math.abs(x).toFixed(2);
+const pp = x => has(x) ? `${signed(x)} pp` : "—";
+const weights = x => has(x) ? `${+(x / 1e6).toPrecision(3)} M` : "—";               // 37760640 -> "37.8 M"
+const share = p => p.trained === p.total ? "100%" : `${+(p.trained / p.total * 100).toPrecision(2)}%`;
+const rate = x => x === 0 ? "0" : x.toExponential(2).replace(/\.?0+e/, "e");        // 0.00001 -> "1e-5"
+const duration = minutes => !has(minutes) ? "—" : minutes < 1 ? `${Math.round(minutes * 60)} s`
+  : minutes < 120 ? `${minutes.toFixed(1)} min` : `${Math.floor(minutes / 60)} h ${Math.round(minutes % 60)} min`;
 const key = (color, dotted) => el("i", {class: dotted ? "key dotted" : "key", style: `--c:${color}`});
-const best = run => run.evaluations.find(e => e.epoch === run.best_epoch);
 
-D.runs.forEach((run, i) => { run.color = i < SLOTS ? `var(--s${i + 1})` : "var(--muted)"; });
-
-// --- Table of the runs ----------------------------------------------------------------------------
-function runsTable() {
-  const base = D.runs.find(run => run.name === D.baseline), baseBest = base && best(base);
-  const scored = D.runs.map(best).filter(Boolean);
-  const lowest = scored.length > 1 ? Math.min(...scored.map(e => e.wer)) : null;     // printed in bold
-  const head = [th("Run"), th("Differs from base.yaml"), th("Epochs", "num"), th("Best WER ↓", "num"), th("In epoch", "num"),
-                baseBest && th(`Against ${D.baseline}`, "num"), th("CER ↓", "num"), th("Validation loss", "num"),
-                th("Training loss", "num"), th("Status")];
-  const rows = D.runs.map(run => {
-    const b = best(run) || {};
-    return el("tr", null,
-      td([key(run.color, true), code(run.name), run === base && el("span", {class: "tag"}, "baseline")], "name"),
-      td([run.changed.length ? run.changed.map(change => el("div", null, code(change))) : "—",
-          !run.settings_saved && el("div", {class: "tag"}, "settings read from configs/")]),
-      td(`${plain(run.epochs_done)} of ${plain(run.epochs_planned)}`, "num"),
-      td(has(b.wer) && b.wer === lowest ? el("b", null, pct(b.wer)) : pct(b.wer), "num"),
-      td(plain(b.epoch), "num"),
-      baseBest && td(run === base || !has(b.wer) ? "—" : `${signed(b.wer - baseBest.wer)} pp`, "num"),
-      td(pct(b.cer), "num"), td(loss(b.eval_loss), "num"), td(loss(b.train_loss), "num"),
-      td(run.status === "finished" ? "finished" : `⚠ ${run.status}`, "name"));
-  });
-  $("runs").append(table(head, rows));
-  $("baseline-note").textContent = baseBest ? "" :
-    "There is no run named base yet: train base.yaml as it is (python train.py) to see how far each experiment is from it.";
+// --- The runs -------------------------------------------------------------------------------------
+const MODELS = D.models.map(model => model.name);
+const DATA = [...new Set(D.runs.map(run => run.data))];
+const byId = new Map(D.runs.map(run => [run.id, run]));
+for (const run of D.runs) {
+  run.label = DATA.length > 1 ? run.id : run.name;                   // with one data set its name says nothing
+  run.values = new Map(run.settings.map(([name, value]) => [name, value]));
+  run.change = run.best && run.before && has(run.before.wer) ? run.best.wer - run.before.wer : null;
 }
 
-// --- Line chart -----------------------------------------------------------------------------------
+// What the page shows now. The filters are lists of values (empty: no filter); sel is the list of runs ticked
+// for the charts (null: the page chooses), run the id of the run that is open, sort the name of a column.
+const state = {model: [], method: [], data: [], status: [], sel: null, run: null, sort: null};
+const present = (preferred, of) => [...new Set([...preferred, ...D.runs.map(of)])].filter(value => D.runs.some(run => of(run) === value));
+const FILTERS = [
+  {name: "model", label: "Model", of: run => run.model, values: present(MODELS, run => run.model)},
+  {name: "method", label: "Method", of: run => run.method, values: present(Object.keys(METHODS), run => run.method),
+   text: value => METHODS[value] || value},
+  {name: "data", label: "Data", of: run => run.data, values: DATA},
+  {name: "status", label: "Status", of: run => run.status, values: present(STATUSES, run => run.status)},
+];
+// The columns of the table of runs; `sort` gives the value a run is sorted by.
+const COLUMNS = [
+  {name: "pick"},
+  {name: "model", label: "Model", sort: run => MODELS.indexOf(run.model)},
+  {name: "experiment", label: "Experiment", sort: run => run.experiment},
+  {name: "data", label: "Data", sort: run => run.data},
+  {name: "method", label: "Method", sort: run => run.method},
+  {name: "trained", label: "Trained weights", num: true, sort: run => run.parameters && run.parameters.trained},
+  {name: "before", label: "WER before", num: true, sort: run => run.before && run.before.wer},
+  {name: "wer", label: "Best WER\u00a0↓", num: true, sort: run => run.best && run.best.wer},
+  {name: "change", label: "Change", num: true, sort: run => run.change},
+  {name: "cer", label: "CER\u00a0↓", num: true, sort: run => run.best && run.best.cer},
+  {name: "epoch", label: "In epoch", num: true, sort: run => run.best && run.best.epoch},
+  {name: "minutes", label: "Training, min", num: true, sort: run => run.minutes},
+  {name: "gpu", label: "GPU memory, GiB", num: true, sort: run => run.gpu_gib},
+  {name: "status", label: "Status", sort: run => STATUSES.indexOf(run.status)},
+];
+
+// --- The address ----------------------------------------------------------------------------------
+function readAddress() {
+  const decode = value => { try { return decodeURIComponent(value); } catch { return value; } };
+  const given = new Map(location.hash.slice(1).split("&").map(part => {
+    const at = part.indexOf("=");
+    return [part.slice(0, Math.max(at, 0)), part.slice(at + 1).split(",").filter(Boolean).map(decode)];
+  }));
+  for (const filter of FILTERS) state[filter.name] = (given.get(filter.name) || []).filter(value => filter.values.includes(value));
+  state.sel = given.has("sel") ? given.get("sel").filter(id => byId.has(id)).slice(0, SLOTS) : null;
+  state.run = (given.get("run") || []).find(id => byId.has(id)) || null;
+  const sort = (given.get("sort") || [])[0] || "";
+  state.sort = COLUMNS.some(column => column.sort && column.name === sort.replace(/^-/, "")) ? sort : null;
+}
+
+function address(changes) {              // the address of the view, with some of it changed
+  const next = {...state, ...changes};
+  const parts = FILTERS.filter(filter => next[filter.name].length).map(filter => [filter.name, next[filter.name]]);
+  if (next.sel) parts.push(["sel", next.sel]);
+  if (next.run) parts.push(["run", [next.run]]);
+  if (next.sort) parts.push(["sort", [next.sort]]);
+  return "#" + parts.map(([name, values]) =>
+    `${name}=${values.map(value => encodeURIComponent(value).replace(/%2F/g, "/")).join(",")}`).join("&");
+}
+
+function update(changes) {               // a filter, a tick or the sorting changed: same page, new view
+  Object.assign(state, changes);
+  history.replaceState(null, "", address());
+  render();
+}
+
+// --- Which runs are drawn, and in which color ------------------------------------------------------
+const slots = new Map();                 // run id -> place of its color (0 .. SLOTS - 1)
+const color = run => `var(--s${slots.get(run.id) + 1})`;
+const modelColor = model => MODELS.length < 2 || MODELS.length > RAMP ? "var(--s1)"
+  : `var(--r${MODELS.length}-${MODELS.indexOf(model) + 1})`;
+
+// The runs for the charts: the ticked ones, or the choice of the page (every run in the table, and with more
+// than SLOTS of them the ones with the lowest WER). A run keeps its color for as long as it stays chosen, so
+// that a filter or another tick does not repaint the runs that are still there.
+function pick(visible) {
+  const ids = state.sel ? state.sel
+    : visible.length <= SLOTS ? visible.map(run => run.id)
+    : visible.filter(run => run.best).sort((a, b) => a.best.wer - b.best.wer).slice(0, SLOTS).map(run => run.id);
+  for (const id of [...slots.keys()]) if (!ids.includes(id)) slots.delete(id);
+  for (const id of ids) {
+    if (!slots.has(id)) slots.set(id, [...Array(SLOTS).keys()].find(place => ![...slots.values()].includes(place)));
+  }
+  return visible.filter(run => ids.includes(run.id));
+}
+
+function ordered(runs) {                 // the runs in the order of the table
+  if (!state.sort) return runs;
+  const value = COLUMNS.find(column => column.name === state.sort.replace(/^-/, "")).sort;
+  const direction = state.sort.startsWith("-") ? -1 : 1;
+  return [...runs].sort((a, b) => {
+    const x = value(a), y = value(b);
+    if (!has(x) || !has(y)) return has(x) ? -1 : has(y) ? 1 : 0;       // a run without the value goes last
+    return direction * (typeof x === "string" ? x.localeCompare(y) : x - y);
+  });
+}
+
+// Settings that base.yaml gave to the runs and that are not the same in all of them: base.yaml changed
+// between the runs. Returns name -> the value most of the runs have. A run without a value for such a
+// setting (undefined) was trained before base.yaml had it.
+function drifted(runs) {
+  const names = new Set(runs.flatMap(run => run.settings.filter(setting => !setting[2]).map(setting => setting[0])));
+  const usual = new Map();
+  for (const name of names) {
+    const fromBase = runs.filter(run => !run.settings.some(([other, , setBy]) => other === name && setBy));
+    const times = new Map();
+    for (const run of fromBase) times.set(run.values.get(name), (times.get(run.values.get(name)) || 0) + 1);
+    if (times.size > 1) usual.set(name, [...times].reduce((a, b) => b[1] > a[1] ? b : a)[0]);
+  }
+  return usual;
+}
+
+// --- Filters --------------------------------------------------------------------------------------
+function filtersRow(visible) {
+  const host = $("filters");
+  const groups = FILTERS.filter(filter => filter.values.length > 1);
+  host.hidden = !groups.length;
+  host.replaceChildren(...groups.map(filter => el("div", {class: "group", role: "group", "aria-label": filter.label},
+    el("span", null, filter.label),
+    filter.values.map(value => {
+      const on = state[filter.name].includes(value);
+      const chip = el("button", {class: "chip", type: "button", "aria-pressed": String(on), "data-focus": `${filter.name}:${value}`},
+                      filter.text ? filter.text(value) : value);
+      chip.addEventListener("click", () => update({
+        [filter.name]: on ? state[filter.name].filter(other => other !== value) : [...state[filter.name], value]}));
+      return chip;
+    }))));
+  const all = el("button", {class: "link", type: "button", "data-focus": "all"}, "show all");
+  all.addEventListener("click", () => update(Object.fromEntries(FILTERS.map(filter => [filter.name, []]))));
+  host.append(el("div", {class: "count"}, `${visible.length} of ${count(D.runs.length, "run")}`,
+                 visible.length < D.runs.length && [" · ", all]));
+}
+
+// --- Table of the runs ----------------------------------------------------------------------------
+function warnings(visible) {
+  const host = $("warnings");
+  host.replaceChildren();
+  // WER is comparable between two runs only when both were validated on the same files.
+  const groups = new Map();              // fingerprint of the validation split -> names of the data it belongs to
+  for (const run of visible) {
+    const fingerprint = run.validation_data && run.validation_data.fingerprint;
+    if (fingerprint) groups.set(fingerprint, (groups.get(fingerprint) || new Set()).add(run.data));
+  }
+  if (groups.size > 1) {
+    host.append(el("p", {class: "warn"}, "⚠ The runs in the table were not all validated on the same files, so WER ",
+      "cannot be compared across all of them. It can within each of these groups of data: ",
+      [...groups.values()].map((names, i) => [i > 0 && " | ", code([...names].join(", "))]),
+      ". The Data filter shows one group at a time."));
+  }
+  const names = [...drifted(visible).keys()];
+  if (names.length) {
+    host.append(el("p", {class: "warn"}, "⚠ ", code("base.yaml"), " changed between the runs in the table: ",
+      names.map((name, i) => [i > 0 && ", ", code(name)]), names.length === 1 ? " is" : " are",
+      " not the same in all of them. A run that was not given the value most of them have says so in the line under it."));
+  }
+}
+
+function selectionNote(visible, picked) {
+  const host = $("selection");
+  host.replaceChildren();
+  if (!visible.length) return;
+  const none = el("button", {class: "link", type: "button", "data-focus": "none"}, "untick all");
+  none.addEventListener("click", () => update({sel: []}));
+  if (!state.sel) {
+    fill(host, null, visible.length <= SLOTS
+      ? ["The charts further down show every run in the table. Untick a run to leave it out of them."]
+      : [`The charts further down hold ${SLOTS} runs. Now they show the ${picked.length} with the lowest WER. `,
+         "To draw other runs, untick some of these or ", none, " and tick the ones you want."]);
+    return;
+  }
+  const hidden = state.sel.length - picked.length;
+  const choose = el("button", {class: "link", type: "button", "data-focus": "choose"}, "let the page choose");
+  choose.addEventListener("click", () => update({sel: null}));
+  if (!state.sel.length) {
+    fill(host, null, ["No run is ticked, so the charts of single runs further down are left out. Tick runs in the table, or ", choose, "."]);
+    return;
+  }
+  fill(host, null, [`The charts further down show the ${count(picked.length, "run")} ticked in the table (${SLOTS} at most)`,
+                    hidden > 0 && `; ${count(hidden, "more ticked run")} ${hidden === 1 ? "is" : "are"} left out by the filters`,
+                    ". You can ", none, " or ", choose, "."]);
+}
+
+function heading(column) {
+  if (!column.sort) return el("th", {scope: "col", "aria-label": "Drawn in the charts"});      // the column of ticks
+  const direction = state.sort === column.name ? "ascending" : state.sort === `-${column.name}` ? "descending" : null;
+  const button = el("button", {type: "button", "data-focus": `sort:${column.name}`}, column.label,
+                    direction && (direction === "ascending" ? " ▲" : " ▼"));
+  // First from the lowest value, then from the highest, then back to the order the page starts with.
+  button.addEventListener("click", () => update({sort: !direction ? column.name : direction === "ascending" ? `-${column.name}` : null}));
+  return el("th", {class: column.num && "num", scope: "col", "aria-sort": direction}, button);
+}
+
+// What the files of the run changed, and what base.yaml gave it that most of the runs in the table do not have.
+function changedSettings(run, drifting) {
+  const from = {model: "model file", null: "base.yaml at the time"};
+  const unusual = name => drifting.has(name) && run.values.get(name) !== drifting.get(name);
+  const place = setBy => ["experiment", "model", null].indexOf(setBy);          // what the experiment changes comes first
+  const changed = run.settings.filter(([name, , setBy]) => setBy || unusual(name)).sort((a, b) => place(a[2]) - place(b[2]))
+    .map(([name, value, setBy]) => el("span", {class: "change"}, code(`${name}: ${value}`), setBy !== "experiment" && tag(from[setBy])));
+  const missing = [...drifting.keys()].filter(name => !run.values.has(name) && unusual(name)).map(name =>
+    el("span", {class: "change"}, code(`${name}: not set`), tag(from.null)));
+  return changed.length || missing.length ? [changed, missing] : null;
+}
+
+const statusOf = run => run.status === "finished" || run.status === "running" ? run.status : `⚠ ${run.status}`;
+const progress = run => `epoch ${plain(run.epochs_done)} of ${plain(run.epochs_planned)}`;
+// How far a run got that is not finished, and the error that ended it.
+const unfinished = run => run.status === "finished" ? null
+  : run.status === "running" ? `Running: ${progress(run)}, last written ${run.updated}.`
+  : [`Ended in ${progress(run)}`, run.error ? [": ", code(run.error)] : "."];
+
+function runsTable(visible, picked) {
+  const host = $("runs-table");
+  if (!visible.length) { host.replaceChildren(el("p", {class: "note"}, "No run fits the filters.")); return; }
+  const drifting = drifted(visible);
+  const scored = visible.filter(run => run.best);
+  const lowest = scored.length > 1 ? Math.min(...scored.map(run => run.best.wer)) : null;       // printed in bold
+  const chosen = picked.map(run => run.id);
+  const full = (state.sel || chosen).length >= SLOTS;
+  const columns = COLUMNS.filter(column => column.name !== "data" || DATA.length > 1);
+  const rows = ordered(visible).map((run, i, all) => {
+    const on = chosen.includes(run.id), p = run.parameters, best = run.best || {};
+    const box = el("input", {type: "checkbox", "data-focus": `pick:${run.id}`, "aria-label": `Draw ${run.label} in the charts`,
+                             disabled: !on && full, title: !on && full ? `The charts hold ${SLOTS} runs: untick one first` : null});
+    box.checked = on;
+    box.addEventListener("change", () => {
+      const before = state.sel || chosen;            // the choice of the page is where the ticking starts from
+      update({sel: box.checked ? [...before, run.id].slice(0, SLOTS) : before.filter(id => id !== run.id)});
+    });
+    const classes = ["run", run.id === state.run && "open", !state.sort && i > 0 && all[i - 1].model !== run.model && "first"];
+    const changed = changedSettings(run, drifting);
+    return el("tbody", {class: classes.filter(Boolean).join(" ")}, el("tr", null,
+      td([box, on && key(color(run), true)], "pick"),
+      td(run.model, "name"),
+      td([el("a", {class: "run", href: address({run: run.id}), title: run.description}, run.experiment),
+          !run.core && el("div", {class: "tag"}, "this model only")], "name"),
+      DATA.length > 1 && td(run.data, "name"),
+      td(run.method === "lora" ? "LoRA" : "full", "name"),
+      td(p ? [weights(p.trained), tag(share(p))] : "—", "num"),
+      td(pct(run.before && run.before.wer), "num"),
+      td(has(best.wer) && best.wer === lowest ? el("b", null, pct(best.wer)) : pct(best.wer), "num"),
+      td(pp(run.change), "num"),
+      td(pct(best.cer), "num"),
+      td(has(best.epoch) ? `${plain(best.epoch)} of ${plain(run.epochs_planned)}` : "—", "num"),
+      td(tenths(run.minutes), "num"),
+      td(tenths(run.gpu_gib), "num"),
+      td(statusOf(run), "name")),
+      [changed, unfinished(run)].map(under => under && el("tr", {class: "under"}, td(), el("td", {colspan: columns.length - 1}, under))));
+  });
+  host.replaceChildren(el("div", {class: "card scroll"}, el("table", null, el("thead", null, el("tr", null, columns.map(heading))), rows)));
+}
+
+// --- Charts ---------------------------------------------------------------------------------------
+const charts = new Map();                // host of a chart -> the observer that redraws it
+
+// draw(width) is called once the host has a width, and again whenever the layout gives it another one.
+function responsive(host, draw) {
+  let width = null;
+  const observer = new ResizeObserver(() => {
+    if (host.clientWidth === width) return;
+    width = host.clientWidth;
+    if (width) draw(Math.max(width, 240));
+  });
+  charts.set(host, observer);
+  observer.observe(host);
+}
+
+function clear(container) {              // empties a container; the charts that were in it are not redrawn any more
+  for (const [host, observer] of charts) {
+    if (container.contains(host)) { observer.disconnect(); charts.delete(host); }
+  }
+  container.replaceChildren();
+}
+
 function ticks(low, high) {              // round values from at or below `low` to at or above `high`
-  if (high - low < 1e-9) { low -= 0.5; high += 0.5; }
+  if (high - low <= Math.abs(high) * 1e-9) { const pad = Math.abs(high) / 2 || 0.5; low -= pad; high += pad; }
   const rough = (high - low) / 4, power = 10 ** Math.floor(Math.log10(rough));
-  const step = [1, 2, 2.5, 5, 10].find(m => m * power >= rough) * power;
+  const step = [1, 2, 2.5, 5, 10].find(m => m * power >= rough * (1 - 1e-9)) * power;
   const out = [];
-  for (let i = Math.floor(low / step + 1e-9); (i - 1) * step < high - 1e-9; i++) out.push(+(i * step).toFixed(10));
+  for (let i = Math.floor(low / step + 1e-9); (i - 1) * step < high - step * 1e-9; i++) out.push(+(i * step).toPrecision(12));
   return out;
 }
 
+function logTicks(low, high) {           // 1, 2, 5, 10, 20, ... between `low` and `high`; only 1, 10, ... when that is many
+  const out = [];
+  for (let power = Math.floor(Math.log10(low)); power <= Math.ceil(Math.log10(high)); power++) {
+    for (const m of [1, 2, 5]) {
+      const value = +(m * 10 ** power).toPrecision(12);
+      if (value >= low && value <= high) out.push({value, decade: m === 1});
+    }
+  }
+  const decades = out.filter(tick => tick.decade);
+  return (out.length > 5 && decades.length > 1 ? decades : out).map(tick => tick.value);
+}
+
+// rows: [{color, dotted, value, name}]; a row without a color has no key in front.
 function tooltip(title, rows, x, y) {    // one box for all charts; x, y: where on the screen it points
   const tip = $("tip");
   tip.replaceChildren(el("div", {class: "tip-title"}, title),
-    ...rows.map(row => el("div", null, key(row.color, row.dotted), el("b", null, row.value), ` ${row.name}`)));
+    ...rows.map(row => el("div", null, row.color && key(row.color, row.dotted), el("b", null, row.value), ` ${row.name}`)));
   tip.hidden = false;
   tip.style.left = `${Math.max(8, Math.min(x + 14, innerWidth - tip.offsetWidth - 8))}px`;
   tip.style.top = `${y + 14 + tip.offsetHeight > innerHeight ? Math.max(8, y - tip.offsetHeight - 10) : y + 14}px`;
 }
 
-// options: series [{name, color, points [[x, y]], dots, ring (x of the point to mark)}], height, label,
+// options: series [{name, color, points [[x, y]], dots, stops, ring (x of the point to mark)}], height, label,
 // tick and value (how a y is printed on the axis and in the tooltip), title (x -> heading of the tooltip),
 // optional: x and y ([low, high]; default: the range of the points), labels (name every line at its end),
 // rows (x -> rows of the tooltip; default: every series that has a point at x).
-// The pointer and the arrow keys move between the x positions of the dotted series.
+// The pointer and the arrow keys move between the x positions of the series with `dots` or `stops`.
 function lineChart(host, options) {
   const points = options.series.flatMap(s => s.points);
   if (!points.length) return;
@@ -242,18 +640,16 @@ function lineChart(host, options) {
   if (x1 === x0) { x0 -= 0.5; x1 += 0.5; }
   const yTicks = ticks(...(options.y || [Math.min(...points.map(p => p[1])), Math.max(...points.map(p => p[1]))]));
   const y0 = yTicks[0], y1 = yTicks[yTicks.length - 1];
-  const stops = [...new Set(options.series.filter(s => s.dots).flatMap(s => s.points.map(p => p[0])))].sort((a, b) => a - b);
+  const stops = [...new Set(options.series.filter(s => s.dots || s.stops).flatMap(s => s.points.map(p => p[0])))].sort((a, b) => a - b);
   const rows = options.rows || (x => options.series.map(s => [s, s.points.find(p => p[0] === x)]).filter(pair => pair[1])
     .map(([s, p]) => ({color: s.color, dotted: s.dots, value: options.value(p[1]), name: s.name})));
   let at = null;                         // index in `stops` of the position shown now
-  let width = null;                      // width of `host` the chart was last drawn for
 
-  function draw() {
-    width = host.clientWidth;
-    const W = Math.max(width, 240), H = options.height;
-    const labels = options.labels && W >= 560;       // on a narrow screen the legend alone names the lines
+  responsive(host, W => {
+    const H = options.height;
+    const labels = options.labels && W >= 720;       // on a narrow screen the legend alone names the lines
     const longest = Math.max(...options.series.map(s => s.name.length));
-    const m = {left: 50, right: labels ? Math.min(200, 22 + 7 * longest) : 16, top: 14, bottom: 40};
+    const m = {left: 50, right: labels ? Math.min(290, 22 + 6.6 * longest) : 16, top: 14, bottom: 40};
     const sx = x => m.left + (x - x0) / (x1 - x0) * (W - m.left - m.right);
     const sy = y => m.top + (y1 - y) / (y1 - y0) * (H - m.top - m.bottom);
     const root = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": options.label, tabindex: stops.length ? 0 : null});
@@ -285,7 +681,7 @@ function lineChart(host, options) {
       const placed = [];
       for (const s of options.series) {
         const [x, y] = s.points[s.points.length - 1].map((v, i) => i ? sy(v) : sx(v));
-        if (placed.some(p => Math.abs(p.y - y) < 15 && Math.abs(p.x - x) < 7 * longest + 14)) continue;
+        if (placed.some(p => Math.abs(p.y - y) < 15 && Math.abs(p.x - x) < 6.6 * longest + 14)) continue;
         placed.push({x, y});
         root.append(svg("text", {class: "end", x: x + 14, y: y + 4}, s.name));
       }
@@ -315,76 +711,337 @@ function lineChart(host, options) {
       });
     }
     host.replaceChildren(root);
-  }
-  // Called once when the observing starts, and again whenever the layout gives the chart another width.
-  new ResizeObserver(() => { if (host.clientWidth !== width) draw(); }).observe(host);
+  });
 }
 
-// --- Charts ---------------------------------------------------------------------------------------
-function werChart() {
-  const runs = D.runs.filter(run => run.evaluations.some(e => has(e.wer)));
-  if (!runs.length) { $("wer").hidden = true; return; }
-  $("wer-legend").append(...runs.map(run => el("span", null, key(run.color, true), run.name)));
+// Training loss at every logging point and validation loss at every evaluation of one run.
+function lossChart(host, run, validationColor, x, y) {
+  lineChart(host, {
+    series: [{name: "training loss", color: "var(--muted)", points: run.train.filter(p => has(p[1]))},
+             {name: "validation loss", color: validationColor, dots: true,
+              points: run.evaluations.filter(e => has(e.eval_loss)).map(e => [e.epoch, e.eval_loss])}],
+    x, y, height: 240, label: `Training and validation loss of ${run.label}`,
+    tick: y => String(y), title: x => x === 0 ? "Before training" : `Epoch ${plain(x)}`,
+    rows: x => {
+      const e = run.evaluations.find(e => e.epoch === x);
+      return [{color: validationColor, dotted: true, value: loss(e.eval_loss), name: "validation loss"},
+              has(e.train_loss) && {color: "var(--muted)", value: loss(e.train_loss), name: "training loss, mean since the evaluation before"}]
+        .filter(Boolean);
+    },
+  });
+}
+const lossRange = runs => [0, Math.max(...runs.flatMap(run => [...run.train.map(p => p[1]), ...run.evaluations.map(e => e.eval_loss)]).filter(has))];
+const epochRange = runs => [0, Math.max(...runs.flatMap(run => [...run.train.map(p => p[0]), ...run.evaluations.map(e => e.epoch)]))];
+const evaluationHead = () => [th("Epoch", "num"), th("Step", "num"), th("Training loss", "num"),
+                              th("Validation loss", "num"), th("WER ↓", "num"), th("CER ↓", "num")];
+const evaluationCells = (run, e) => [
+  td(e.step === 0 ? [tag("before training"), " 0"] : plain(e.epoch), "num"), td(String(e.step), "num"),
+  td(loss(e.train_loss), "num"), td(loss(e.eval_loss), "num"),
+  td(run.best && e.step === run.best.step ? el("b", null, pct(e.wer)) : pct(e.wer), "num"), td(pct(e.cer), "num")];
+
+function werChart(picked) {
+  const runs = picked.filter(run => run.evaluations.some(e => e.step > 0 && has(e.wer)));
+  clear($("wer-plot"));
+  $("wer").hidden = !runs.length;
+  if (!runs.length) return;
+  $("wer-legend").replaceChildren(...runs.map(run => el("span", null, key(color(run), true), run.label)));
+  const before = MODELS.map(model => [model, [...new Set(runs.filter(run => run.model === model && run.before && has(run.before.wer))
+                                                              .map(run => pct(run.before.wer)))]]).filter(pair => pair[1].length);
+  $("wer-before").textContent = before.length
+    ? `Before training: ${before.map(([model, values]) => `${model} ${values.join(" / ")}`).join(", ")}.` : "";
   lineChart($("wer-plot"), {
-    series: runs.map(run => ({name: run.name, color: run.color, dots: true, ring: run.best_epoch,
-                              points: run.evaluations.filter(e => has(e.wer)).map(e => [e.epoch, e.wer])})),
-    height: 340, labels: true, label: "WER on the validation split after every evaluation, one line per run",
+    series: runs.map(run => ({name: run.label, color: color(run), dots: true, ring: run.best && run.best.epoch,
+                              points: run.evaluations.filter(e => e.step > 0 && has(e.wer)).map(e => [e.epoch, e.wer])})),
+    // With many lines the names at their ends cover each other and the lines: then the legend alone names them.
+    height: 340, labels: runs.length <= 4, label: "WER on the validation split after every evaluation, one line per run",
     tick: y => `${+y.toFixed(2)}%`, value: pct, title: x => `Epoch ${plain(x)}`,
   });
 }
 
-function lossPanels() {
-  const runs = D.runs.filter(run => run.train.length || run.evaluations.length);
-  if (!runs.length) { $("loss").hidden = true; return; }
-  const validation = run => run.evaluations.filter(e => has(e.eval_loss));
-  const lastEpoch = Math.max(...runs.flatMap(run => [...run.train.map(p => p[0]), ...run.evaluations.map(e => e.epoch)]));
-  const highest = Math.max(...runs.flatMap(run => [...run.train.map(p => p[1]), ...validation(run).map(e => e.eval_loss)]));
+function lossPanels(picked) {
+  const runs = picked.filter(run => run.train.length || run.evaluations.length);
+  clear($("loss-panels"));
+  $("loss").hidden = !runs.length;
   for (const run of runs) {
     const plot = el("div");
-    $("loss-panels").append(el("div", {class: "card chart"}, el("div", {class: "title"}, key(run.color, true), code(run.name)), plot));
-    lineChart(plot, {
-      series: [{name: "training loss", color: "var(--muted)", points: run.train},
-               {name: "validation loss", color: run.color, dots: true, points: validation(run).map(e => [e.epoch, e.eval_loss])}],
-      x: [0, lastEpoch], y: [0, highest], height: 240, label: `Training and validation loss of ${run.name}`,
-      tick: y => String(y), title: x => `Epoch ${plain(x)}`,
-      rows: x => {
-        const e = run.evaluations.find(e => e.epoch === x);
-        return [{color: run.color, dotted: true, value: loss(e.eval_loss), name: "validation loss"},
-                {color: "var(--muted)", value: loss(e.train_loss), name: "training loss, mean since the evaluation before"}];
-      },
-    });
+    $("loss-panels").append(el("div", {class: "card chart"}, el("div", {class: "title"}, key(color(run), true), code(run.label)), plot));
+    lossChart(plot, run, color(run), epochRange(runs), lossRange(runs));
   }
 }
 
-// --- Table of all evaluations ---------------------------------------------------------------------
-function evaluationsTable() {
-  const rows = D.runs.flatMap(run => run.evaluations.map((e, i) => el("tr", {class: i === 0 && "first"},
-    td(i === 0 && [key(run.color, true), code(run.name)], "name"),
-    td(plain(e.epoch), "num"), td(String(e.step), "num"), td(loss(e.train_loss), "num"), td(loss(e.eval_loss), "num"),
-    td(e.epoch === run.best_epoch ? el("b", null, pct(e.wer)) : pct(e.wer), "num"), td(pct(e.cer), "num"))));
-  if (!rows.length) { $("evaluations").hidden = true; return; }
-  $("evaluations").append(table([th("Run"), th("Epoch", "num"), th("Step", "num"), th("Training loss", "num"),
-                                 th("Validation loss", "num"), th("WER ↓", "num"), th("CER ↓", "num")], rows));
+function evaluationsTable(picked) {
+  const rows = picked.flatMap(run => run.evaluations.map((e, i) => el("tr", {class: i === 0 && "first"},
+    td(i === 0 && [key(color(run), true), code(run.label)], "name"), evaluationCells(run, e))));
+  $("evaluations").hidden = !rows.length;
+  $("evaluations-table").replaceChildren(...(rows.length ? [table([th("Run"), evaluationHead()], rows)] : []));
+}
+
+// --- Models side by side --------------------------------------------------------------------------
+// Settings that differ between runs of one experiment on several models, not counting the ones a model file
+// sets: with such a setting the row does not compare the models alone.
+function unequal(runs) {
+  const ofModels = new Set(runs.flatMap(run => run.settings.filter(setting => setting[2] === "model").map(setting => setting[0])));
+  const names = new Set(runs.flatMap(run => run.settings.map(setting => setting[0])));
+  return [...names].filter(name => !ofModels.has(name) && new Set(runs.map(run => run.values.get(name))).size > 1);
+}
+
+function coreGrid(visible) {
+  const host = $("grid-tables");
+  host.replaceChildren();
+  for (const data of DATA) {
+    const runs = visible.filter(run => run.data === data);
+    const core = runs.filter(run => run.core);
+    const models = D.models.filter(model => core.some(run => run.model === model.name));
+    if (models.length < 2) continue;
+    const experiments = [...new Set(core.map(run => run.experiment))].sort((a, b) => (a !== BASE) - (b !== BASE) || a.localeCompare(b));
+    const lowest = new Map(models.map(model => [model.name, Math.min(...core.filter(run => run.model === model.name && run.best).map(run => run.best.wer))]));
+    const before = el("tr", null, td("before fine-tuning", "name"), models.map(model => {
+      const values = [...new Set(runs.filter(run => run.model === model.name && run.before && has(run.before.wer)).map(run => pct(run.before.wer)))];
+      return td(values.length ? values.join(" / ") : "—", "num");
+    }));
+    const rows = experiments.map(experiment => {
+      const row = core.filter(run => run.experiment === experiment);
+      const differing = unequal(row);
+      return el("tr", null,
+        td([code(experiment), row[0].method === "lora" && tag("LoRA"),
+            differing.length > 0 && el("div", {class: "tag"}, `⚠ not the same on every model: ${differing.join(", ")}`)], "name"),
+        models.map(model => {
+          const run = row.find(run => run.model === model.name);
+          if (!run) return td("·", "num");
+          const wer = run.best && pct(run.best.wer);
+          return td([el("a", {class: "run", href: address({run: run.id}), title: run.description},
+                        !wer ? `⚠ ${run.status}` : run.best.wer === lowest.get(model.name) ? el("b", null, wer) : wer),
+                     wer && tag(pp(run.change)), wer && run.status !== "finished" && el("div", {class: "tag"}, run.status)], "num");
+        }));
+    });
+    const head = [th("Experiment"), models.map(model => th([model.name, has(model.weights) && el("div", {class: "tag"}, `${weights(model.weights)} weights`)], "num"))];
+    host.append(el("div", null, DATA.length > 1 && el("div", {class: "title"}, "Data ", code(data)), table(head, [before, rows])));
+  }
+  $("grid").hidden = !host.children.length;
+}
+
+// --- Quality against cost -------------------------------------------------------------------------
+const MEASURES = [
+  {title: "Weights that training updates", scale: "log scale", log: true, of: run => run.parameters && run.parameters.trained, tick: weights},
+  {title: "Training time, without the evaluations", scale: "log scale", log: true, of: run => run.minutes,
+   tick: minutes => minutes < 1 ? `${Math.round(minutes * 60)} s` : minutes < 120 ? `${+minutes.toPrecision(2)} min` : `${+(minutes / 60).toPrecision(2)} h`},
+  {title: "Most GPU memory held", scale: "GiB", log: false, of: run => run.gpu_gib, tick: x => String(x)},
+];
+// The method is the shape of a mark: a circle for full fine-tuning, a diamond for LoRA.
+const shape = (method, x, y, attrs) => method === "lora"
+  ? svg("path", {...attrs, d: `M${x} ${y - 6.5}L${x + 6.5} ${y}L${x} ${y + 6.5}L${x - 6.5} ${y}Z`})
+  : svg("circle", {...attrs, cx: x, cy: y, r: 5});
+
+function pointAt(run, x, y) {            // the pointer is on the mark of a run: ring it in every chart, show its numbers
+  for (const halo of $("cost-panels").querySelectorAll(".halo")) halo.classList.toggle("on", !!run && halo.dataset.run === run.id);
+  if (!run) { $("tip").hidden = true; return; }
+  const p = run.parameters;
+  tooltip(run.label, [
+    {value: pct(run.best.wer), name: `best WER, in epoch ${plain(run.best.epoch)}`},
+    has(run.change) && {value: pp(run.change), name: "from the model before training"},
+    p && {value: weights(p.trained), name: `weights trained (${share(p)}), ${METHODS[run.method] || run.method}`},
+    has(run.minutes) && {value: duration(run.minutes), name: "of training"},
+    has(run.gpu_gib) && {value: `${run.gpu_gib.toFixed(1)} GiB`, name: "of GPU memory"},
+  ].filter(Boolean), x, y);
+}
+
+function scatter(host, measure, runs, yTicks) {
+  const values = runs.map(measure.of);
+  const y0 = yTicks[0], y1 = yTicks[yTicks.length - 1];
+  let xTicks, place;                     // place(x): where a value lies between the ends of the axis, 0 to 1
+  if (measure.log) {
+    const low = Math.min(...values) / 1.6, high = Math.max(...values) * 1.6;
+    xTicks = logTicks(low, high);
+    place = x => Math.log(x / low) / Math.log(high / low);
+  } else {
+    xTicks = ticks(0, Math.max(...values));
+    place = x => x / xTicks[xTicks.length - 1];
+  }
+  const best = runs.reduce((a, b) => b.best.wer < a.best.wer ? b : a);
+  let under = null;                      // the run whose mark the pointer is on
+
+  responsive(host, W => {
+    const H = 300, m = {left: 50, right: 20, top: 16, bottom: 40};
+    const sx = x => m.left + place(x) * (W - m.left - m.right);
+    const sy = y => m.top + (y1 - y) / (y1 - y0) * (H - m.top - m.bottom);
+    const root = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "img",
+                             "aria-label": `Best WER of every run against: ${measure.title}. The table of runs has the numbers.`});
+    for (const y of yTicks) {
+      root.append(svg("line", {class: y === y0 ? "baseline" : "gridline", x1: m.left, x2: W - m.right, y1: sy(y), y2: sy(y)}),
+                  svg("text", {x: m.left - 8, y: sy(y) + 4, "text-anchor": "end"}, `${+y.toFixed(2)}%`));
+    }
+    for (const x of xTicks) root.append(svg("text", {x: sx(x), y: H - m.bottom + 16, "text-anchor": "middle"}, measure.tick(x)));
+    root.append(svg("text", {x: (m.left + W - m.right) / 2, y: H - 6, "text-anchor": "middle"}, measure.scale));
+
+    const marks = runs.map(run => ({run, x: sx(measure.of(run)), y: sy(run.best.wer)}));
+    for (const mark of marks) root.append(svg("circle", {class: "halo", cx: mark.x, cy: mark.y, r: 10, "data-run": mark.run.id}));
+    for (const mark of marks) root.append(shape(mark.run.method, mark.x, mark.y, {class: "mark", fill: modelColor(mark.run.model)}));
+
+    // The name of the run with the lowest WER goes under its mark: no other mark is lower than that one.
+    // The color already says which model it is, so the name of the experiment is enough.
+    const at = marks.find(mark => mark.run === best), half = 3.3 * best.experiment.length;
+    const anchor = at.x - half < m.left ? "start" : at.x + half > W - m.right ? "end" : "middle";
+    root.append(svg("text", {class: "end", x: at.x + {start: -6, middle: 0, end: 6}[anchor], y: at.y + 21, "text-anchor": anchor}, best.experiment));
+
+    // The pointer takes the nearest mark, so a mark does not have to be hit exactly.
+    root.addEventListener("pointermove", e => {
+      const box = root.getBoundingClientRect(), px = (e.clientX - box.left) * W / box.width, py = (e.clientY - box.top) * H / box.height;
+      const distance = mark => (mark.x - px) ** 2 + (mark.y - py) ** 2;
+      const nearest = marks.reduce((a, b) => distance(b) < distance(a) ? b : a);
+      under = distance(nearest) <= 40 ** 2 ? nearest.run : null;
+      root.style.cursor = under ? "pointer" : "";
+      pointAt(under, e.clientX, e.clientY);
+    });
+    root.addEventListener("pointerleave", () => { under = null; pointAt(null); });
+    root.addEventListener("click", () => { if (under) location.hash = address({run: under.id}); });
+    host.replaceChildren(root);
+  });
+}
+
+function costCharts(visible) {
+  const runs = visible.filter(run => run.best);
+  const measures = MEASURES.map(measure => [measure, runs.filter(run => measure.of(run) > 0)]).filter(pair => pair[1].length);
+  clear($("cost-panels"));
+  $("cost").hidden = !measures.length;
+  if (!measures.length) return;
+
+  // The legend names every model and method of the page, also the ones a filter hides: a color keeps its meaning.
+  const ramp = MODELS.length > 1 && MODELS.length <= RAMP;
+  const methods = Object.keys(METHODS).filter(method => D.runs.some(run => run.method === method));
+  const icon = method => svg("svg", {viewBox: "0 0 14 14", "aria-hidden": "true"}, shape(method, 7, 7, {class: "shape"}));
+  $("cost-legend").replaceChildren(
+    ...(ramp ? D.models.map(model => el("span", null, el("i", {class: "swatch", style: `--c:${modelColor(model.name)}`}),
+                                         model.name, has(model.weights) && `, ${weights(model.weights)} weights`)) : []),
+    ...(methods.length > 1 ? methods.map(method => el("span", null, icon(method), METHODS[method])) : []),
+    ...(MODELS.length > RAMP ? [el("span", null, `With more than ${RAMP} models the marks have one color. Filter by model to tell them apart.`)] : []));
+
+  // The axis goes a little below the lowest WER: room for the name under that mark.
+  const wers = runs.map(run => run.best.wer), lowest = Math.min(...wers), highest = Math.max(...wers);
+  const yTicks = ticks(Math.max(0, lowest - 0.15 * (highest - lowest || 1)), highest);
+  for (const [measure, measured] of measures) {
+    const plot = el("div");
+    $("cost-panels").append(el("div", {class: "card chart"}, el("div", {class: "title"}, measure.title), plot));
+    scatter(plot, measure, measured, yTicks);
+  }
+}
+
+// --- One run --------------------------------------------------------------------------------------
+function dataFacts(data) {
+  if (!data) return "—";
+  return [count(data.clips, "clip"), has(data.hours) && `${data.hours} h`, has(data.conversations) && count(data.conversations, "conversation"),
+          has(data.voices) && count(data.voices, "voice"), `fingerprint ${data.fingerprint}`].filter(Boolean).join(" · ");
+}
+
+function detail(visible) {
+  const run = byId.get(state.run), body = $("detail-body");
+  clear(body);
+  $("detail").hidden = !run;
+  if (!run) return;
+  $("detail-title").replaceChildren("Run ", code(run.id));
+
+  // The runs before and after this one in the table, when the filters leave it there.
+  const order = ordered(visible), at = order.indexOf(run);
+  const to = (other, kids) => other && el("a", {href: address({run: other.id})}, kids);
+  const around = at < 0 ? [] : [to(order[at - 1], ["← ", order[at - 1] && order[at - 1].label]), to(order[at + 1], [order[at + 1] && order[at + 1].label, " →"])];
+  body.append(el("p", {class: "note"}, [...around, el("a", {href: address({run: null})}, "Close")].filter(Boolean).map((link, i) => [i > 0 && " · ", link])));
+  if (run.description) body.append(el("p", null, run.description));
+  if (run.note) body.append(el("p", {class: "warn"}, el("b", null, "Note. "), run.note));
+
+  const p = run.parameters, best = run.best, env = run.environment, before = run.before && run.before.wer;
+  const times = [run.started && `started ${run.started}`,
+                 run.finished ? `ended ${run.finished}` : run.status === "running" && `last written ${run.updated}`];
+  const facts = [
+    ["Status", [[statusOf(run), progress(run), ...times].filter(Boolean).join(" · "),
+                run.error && el("div", null, code(run.error))]],
+    ["Result", best ? [`WER ${has(before) ? `${pct(before)} before training → ` : ""}`, el("b", null, pct(best.wer)),
+                       ` in epoch ${plain(best.epoch)}${has(run.change) ? ` (${pp(run.change)})` : ""}, CER ${pct(best.cer)}`]
+                    : "no evaluation after the start of training"],
+    ["Model", [code(run.model_id), p && ` · ${weights(p.total)} weights`]],
+    ["Method", [METHODS[run.method] || run.method, p && ` · ${weights(p.trained)} weights trained (${share(p)})`]],
+    ["Cost", [has(run.minutes) ? `${duration(run.minutes)} of training (${duration(run.minutes_with_evaluations)} with the evaluations)` : "training time not recorded",
+              has(run.gpu_gib) ? ` · at most ${run.gpu_gib.toFixed(1)} GiB of GPU memory` : " · no GPU memory recorded"]],
+    ["Training data", [code(run.data), ` · ${dataFacts(run.training_data)}`]],
+    ["Validation data", dataFacts(run.validation_data)],
+    ["Code", env.commit ? ["commit ", code(env.commit), env.uncommitted_changes && ", with changes that were not committed"] : "commit not recorded"],
+    ["GPU", env.gpu ? `${env.gpu.name}, ${env.gpu.memory_gib} GiB` : "none"],
+    ["Libraries", ["python", "torch", "transformers", "peft", "datasets", "accelerate"].filter(name => env[name]).map(name => `${name} ${env[name]}`).join(" · ") || "—"],
+    ["Files", [code(`results/records/${run.id}.json`), " · the model, when it is still there: ", code(`runs/${run.id}/final/`)]],
+    // compare.py calls a run by the last part of --out, so the name of the data is in that part too.
+    ["On the test sets", ["in ", code("evaluation/"), ": ", code(`python evaluate.py --out results/${run.data}__${run.name} --model ../ft-stt-pipeline/runs/${run.id}/final`)]],
+  ];
+  body.append(el("dl", {class: "facts"}, facts.map(([name, value]) => [el("dt", null, name), el("dd", null, value)])));
+
+  // Here a color is a measure, not a run: the charts of the ticked runs further down have the colors of runs.
+  const lossPlot = el("div"), ratePlot = el("div");
+  const panels = el("div", {class: "panels"});
+  if (run.train.length || run.evaluations.length) {
+    panels.append(el("div", {class: "card chart"}, el("div", {class: "title"}, "Training and validation loss"),
+      el("div", {class: "legend"}, el("span", null, key("var(--muted)"), "training loss"), el("span", null, key("var(--ink-2)", true), "validation loss")), lossPlot));
+    lossChart(lossPlot, run, "var(--ink-2)", epochRange([run]), lossRange([run]));
+  }
+  if (run.rates.length > 1) {
+    panels.append(el("div", {class: "card chart"}, el("div", {class: "title"}, "Learning rate"),
+      el("div", {class: "legend"}, el("span", null, key("var(--ink-2)"), "learning rate, at every logging point")), ratePlot));
+    lineChart(ratePlot, {
+      series: [{name: "learning rate", color: "var(--ink-2)", stops: true, points: run.rates}],
+      x: epochRange([run]), y: [0, Math.max(...run.rates.map(p => p[1]))], height: 240, label: `Learning rate of ${run.label}`,
+      tick: rate, value: rate, title: x => `Epoch ${plain(x)}`,
+    });
+  }
+  if (panels.children.length) body.append(panels);
+  if (run.evaluations.length) {
+    body.append(el("div", null, el("div", {class: "title"}, "Every evaluation"),
+      table(evaluationHead(), run.evaluations.map(e => el("tr", null, evaluationCells(run, e))))));
+  }
+  const setBy = {experiment: "experiment file", model: "model file"};
+  body.append(el("div", {class: "settings"}, el("div", {class: "title"}, "Settings"),
+    table([th("Setting"), th("Value"), th("Changed by")],
+          run.settings.map(([name, value, by]) => el("tr", null, td(code(name)), td(value), td(setBy[by] || ""))))));
 }
 
 // --- Page -----------------------------------------------------------------------------------------
+function render() {
+  const active = document.activeElement, focus = active && active.dataset && active.dataset.focus;
+  const visible = D.runs.filter(run => FILTERS.every(filter => !state[filter.name].length || state[filter.name].includes(filter.of(run))));
+  const picked = pick(visible);
+  $("tip").hidden = true;
+  filtersRow(visible);
+  warnings(visible);
+  selectionNote(visible, picked);
+  runsTable(visible, picked);
+  detail(visible);
+  coreGrid(visible);
+  costCharts(visible);
+  werChart(picked);
+  lossPanels(picked);
+  evaluationsTable(picked);
+  // Everything was built again: the control that was in use gets the focus back.
+  const again = focus && [...document.querySelectorAll("[data-focus]")].find(e => e.dataset.focus === focus);
+  if (again) again.focus({preventScroll: true});
+}
+
 if (!D.runs.length) {
-  for (const section of document.querySelectorAll("section")) section.hidden = true;
+  for (const part of document.querySelectorAll("section, nav")) part.hidden = true;
   $("empty").hidden = false;
 } else {
-  const models = [...new Set(D.runs.map(run => run.model).filter(has))];
-  $("meta").append(...[["Made", D.generated], ["Runs", `${D.runs.length} in ${D.runs_dir}/`],
-                       [models.length > 1 ? "Models" : "Model", models.join(", ")]]
+  $("meta").append(...[["Made", D.generated], ["Runs", String(D.runs.length)],
+                       [MODELS.length > 1 ? "Models" : "Model", MODELS.join(", ")], ["Data", DATA.join(", ")]]
     .filter(pair => pair[1]).map(([name, value]) => el("span", null, el("b", null, name), ` ${value}`)));
-  if (D.runs.some(run => !run.settings_saved)) {
-    $("reading-list").append(el("li", null, "A run marked “settings read from configs/” was trained before train.py saved ",
-      code("settings.yaml"), " with the run. Its settings come from ", code("configs/"),
-      " as they are now, and are wrong if those files changed after the run."));
-  }
-  runsTable();
-  werChart();
-  lossPanels();
-  evaluationsTable();
+  readAddress();
+  render();
+  if (state.run) $("detail").scrollIntoView();
+  // The address changes without `update` when a link to a run is followed, and on Back and Forward.
+  addEventListener("hashchange", () => {
+    const before = state.run;
+    readAddress();
+    render();
+    if (state.run && state.run !== before) $("detail").scrollIntoView();
+    else if (!state.run && before) {     // the run was closed: back to its row in the table
+      const row = [...document.querySelectorAll("[data-focus]")].find(e => e.dataset.focus === `pick:${before}`);
+      (row || $("runs")).scrollIntoView({block: "center"});
+    }
+  });
+  addEventListener("scroll", () => { $("tip").hidden = true; }, {passive: true});
 }
 </script>
 </body>
